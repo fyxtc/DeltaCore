@@ -52,6 +52,8 @@ public final class EmulatorCore: NSObject
     
     public var updateHandler: ((EmulatorCore) -> Void)?
     public var saveHandler: ((EmulatorCore) -> Void)?
+    public var frameCoordinator: ((EmulatorCore, Bool) -> Bool)?
+    public var isGameSaveEnabled = true
     
     public let audioManager: AudioManager
     public let videoManager: VideoManager
@@ -95,12 +97,12 @@ public final class EmulatorCore: NSObject
         // AKA, these need to always be set at start to ensure it points to the correct managers
         // self.configuration.bridge.audioRenderer = self.audioManager
         // self.configuration.bridge.videoRenderer = self.videoManager
-        
+
         guard let deltaCore = Delta.core(for: game.type) else {
             print(game.type.rawValue + " is not a supported game type.")
             return nil
         }
-        
+
         self.deltaCore = deltaCore
         
         self.game = game
@@ -149,10 +151,14 @@ public extension EmulatorCore
         
         self.audioManager.start()
         self.deltaCore.emulatorBridge.start(withGameURL: self.game.fileURL)
-        self.deltaCore.emulatorBridge.loadGameSave(from: self.gameSaveURL)
+        if self.isGameSaveEnabled
+        {
+            self.deltaCore.emulatorBridge.loadGameSave(from: self.gameSaveURL)
+        }
         
-        self.runGameLoop()
-        self.waitForFrameUpdate()
+        self.waitForFrameUpdate {
+            self.runGameLoop()
+        }
         
         self.emulationLock.unlock()
         
@@ -167,13 +173,17 @@ public extension EmulatorCore
         
         let isRunning = self.state == .running
         
-        self._state = .stopped
-        defer { self.state = self._state }
-        
         if isRunning
         {
-            self.waitForFrameUpdate()
+            self.waitForFrameUpdate {
+                self._state = .stopped
+            }
         }
+        else
+        {
+            self._state = .stopped
+        }
+        defer { self.state = self._state }
         
         self.save()
         
@@ -191,10 +201,10 @@ public extension EmulatorCore
         
         self.emulationLock.lock()
         
-        self._state = .paused
+        self.waitForFrameUpdate {
+            self._state = .paused
+        }
         defer { self.state = self._state }
-        
-        self.waitForFrameUpdate()
         
         self.save()
         
@@ -218,15 +228,16 @@ public extension EmulatorCore
         self.audioManager.isEnabled = true
         self.deltaCore.emulatorBridge.resume()
         
-        self.runGameLoop()
-        self.waitForFrameUpdate()
+        self.waitForFrameUpdate {
+            self.runGameLoop()
+        }
         
         self.emulationLock.unlock()
         
         return true
     }
     
-    private func waitForFrameUpdate()
+    @discardableResult private func waitForFrameUpdate(_ updateFrame: () -> Void) -> Bool
     {
         let semaphore = DispatchSemaphore(value: 0)
 
@@ -234,9 +245,17 @@ public extension EmulatorCore
             semaphore.signal()
         }
 
-        semaphore.wait()
+        updateFrame()
+        let result = semaphore.wait(timeout: .now() + .milliseconds(250))
 
         NotificationCenter.default.removeObserver(token, name: EmulatorCore.didUpdateFrameNotification, object: self)
+
+        if result == .timedOut
+        {
+            print("Timed out waiting for emulator frame update.")
+        }
+
+        return result == .success
     }
 }
 
@@ -265,6 +284,8 @@ public extension EmulatorCore
 {
     func save()
     {
+        guard self.isGameSaveEnabled else { return }
+
         self.deltaCore.emulatorBridge.saveGameSave(to: self.gameSaveURL)
         self.saveHandler?(self)
     }
@@ -473,7 +494,7 @@ private extension EmulatorCore
             var emulationTime = Thread.absoluteSystemTime
             var counter = 0.0
             
-            while true
+            emulationLoop: while true
             {
                 let frameDuration = self.deltaCore.emulatorBridge.frameDuration / self.rate
                 if frameDuration != self.previousFrameDuration
@@ -502,7 +523,7 @@ private extension EmulatorCore
                 
                 if counter >= screenRefreshRate
                 {
-                    self.runFrame(renderGraphics: true)
+                    guard self.runFrame(renderGraphics: true) else { break emulationLoop }
                     
                     // Reset counter
                     counter = 0
@@ -510,7 +531,7 @@ private extension EmulatorCore
                 else
                 {
                     // No need to render graphics more than once per screen refresh rate
-                    self.runFrame(renderGraphics: false)
+                    guard self.runFrame(renderGraphics: false) else { break emulationLoop }
                 }
                 
                 counter += frameDuration
@@ -530,7 +551,7 @@ private extension EmulatorCore
                         for _ in 0 ..< framesToSkip
                         {
                             // "Skip" frames by running them without rendering graphics
-                            self.runFrame(renderGraphics: false)
+                            guard self.runFrame(renderGraphics: false) else { break emulationLoop }
                         }
                     }
                     
@@ -559,8 +580,13 @@ private extension EmulatorCore
         }
     }
     
-    func runFrame(renderGraphics: Bool)
+    func runFrame(renderGraphics: Bool) -> Bool
     {
+        if let frameCoordinator, !frameCoordinator(self, renderGraphics)
+        {
+            return false
+        }
+
         self.deltaCore.emulatorBridge.runFrame(processVideo: renderGraphics)
         
         if renderGraphics
@@ -574,6 +600,7 @@ private extension EmulatorCore
         }
         
         self.updateHandler?(self)
+        return true
     }
 }
 
