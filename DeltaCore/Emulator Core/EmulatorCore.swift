@@ -13,6 +13,7 @@ extension EmulatorCore
     @objc public static let emulationDidQuitNotification = Notification.Name("com.rileytestut.DeltaCore.emulationDidQuit")
     
     private static let didUpdateFrameNotification = Notification.Name("com.rileytestut.DeltaCore.didUpdateFrame")
+    private static let nintendoDSGameTypeIdentifier = "com.rileytestut.delta.game.ds"
 }
 
 public extension EmulatorCore
@@ -121,7 +122,10 @@ public final class EmulatorCore: NSObject
         
         // These were previously lazy variables, but turns out Swift lazy variables are not thread-safe.
         // Since they don't actually need to be lazy, we now explicitly initialize them in the initializer.
-        self.audioManager = AudioManager(audioFormat: deltaCore.audioFormat)
+        self.audioManager = AudioManager(
+            audioFormat: deltaCore.audioFormat,
+            usesRecordingAudioSession: self.gameType.rawValue == Self.nintendoDSGameTypeIdentifier
+        )
         self.videoManager = VideoManager(videoFormat: videoFormat, options: options)
                 
         super.init()

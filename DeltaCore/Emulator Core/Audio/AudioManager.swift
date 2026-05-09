@@ -17,10 +17,18 @@ internal extension AVAudioFormat
 
 private extension AVAudioSession
 {
-    func setDeltaCategory() throws
+    func setDeltaCategory(usesRecordingAudioSession: Bool) throws
     {
-        try AVAudioSession.sharedInstance().setCategory(.playAndRecord,
-                                                        options: [.mixWithOthers, .allowBluetoothA2DP, .allowAirPlay])
+        if usesRecordingAudioSession
+        {
+            try AVAudioSession.sharedInstance().setCategory(.playAndRecord,
+                                                            options: [.mixWithOthers, .allowBluetoothA2DP, .allowAirPlay])
+        }
+        else
+        {
+            try AVAudioSession.sharedInstance().setCategory(.playback,
+                                                            options: [.mixWithOthers, .allowBluetoothA2DP, .allowAirPlay])
+        }
     }
 }
 
@@ -105,6 +113,7 @@ public class AudioManager: NSObject, AudioRendering
     private let audioEngine: AVAudioEngine
     private let audioPlayerNode: AVAudioPlayerNode
     private let timePitchEffect: AVAudioUnitTimePitch
+    private let usesRecordingAudioSession: Bool
     
     @available(iOS 13.0, *)
     private var sourceNode: AVAudioSourceNode {
@@ -138,9 +147,10 @@ public class AudioManager: NSObject, AudioRendering
     
     private let muteSwitchMonitor = DLTAMuteSwitchMonitor()
         
-    public init(audioFormat: AVAudioFormat)
+    public init(audioFormat: AVAudioFormat, usesRecordingAudioSession: Bool = false)
     {
         self.audioFormat = audioFormat
+        self.usesRecordingAudioSession = usesRecordingAudioSession
         
         // Temporary. Will be replaced with more accurate RingBuffer in resetAudioEngine().
         self.audioBuffer = RingBuffer(preferredBufferSize: 4096)!
@@ -148,7 +158,7 @@ public class AudioManager: NSObject, AudioRendering
         do
         {
             // Set category before configuring AVAudioEngine to prevent pausing any currently playing audio from another app.
-            try AVAudioSession.sharedInstance().setDeltaCategory()
+            try AVAudioSession.sharedInstance().setDeltaCategory(usesRecordingAudioSession: self.usesRecordingAudioSession)
         }
         catch
         {
@@ -187,10 +197,10 @@ public extension AudioManager
         
         do
         {
-            try AVAudioSession.sharedInstance().setDeltaCategory()
+            try AVAudioSession.sharedInstance().setDeltaCategory(usesRecordingAudioSession: self.usesRecordingAudioSession)
             try AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.005)
             
-            if #available(iOS 13.0, *)
+            if self.usesRecordingAudioSession, #available(iOS 13.0, *)
             {
                try AVAudioSession.sharedInstance().setAllowHapticsAndSystemSoundsDuringRecording(true)
             }
